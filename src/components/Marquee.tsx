@@ -9,26 +9,26 @@ interface MarqueeProps {
 
 export default function Marquee({ items, reverse = false, className }: MarqueeProps) {
   return (
-    <div className={cn("flex overflow-hidden select-none gap-4 py-2 bg-arc-accent text-arc-bg font-mono text-xs font-bold uppercase", className)}>
+    <div className={cn('flex overflow-hidden select-none gap-4 py-1.5 bg-arc-card-hi text-arc-accent font-mono text-[10px] font-bold uppercase tracking-widest', className)}>
       <motion.div
-        animate={{ x: reverse ? [0, -100 + '%'] : [-100 + '%', 0] }}
-        transition={{ duration: 30, repeat: Infinity, ease: "linear" }}
+        animate={{ x: reverse ? [0, '-100%'] : ['-100%', 0] }}
+        transition={{ duration: 30, repeat: Infinity, ease: 'linear' }}
         className="flex shrink-0 items-center justify-around gap-8 min-w-full"
       >
         {items.map((item, i) => (
           <span key={i} className="flex items-center gap-2 whitespace-nowrap">
-            {item} •
+            {item} <span className="text-arc-teal">◆</span>
           </span>
         ))}
       </motion.div>
       <motion.div
-        animate={{ x: reverse ? [0, -100 + '%'] : [-100 + '%', 0] }}
-        transition={{ duration: 30, repeat: Infinity, ease: "linear" }}
+        animate={{ x: reverse ? [0, '-100%'] : ['-100%', 0] }}
+        transition={{ duration: 30, repeat: Infinity, ease: 'linear' }}
         className="flex shrink-0 items-center justify-around gap-8 min-w-full"
       >
         {items.map((item, i) => (
           <span key={i} className="flex items-center gap-2 whitespace-nowrap">
-            {item} •
+            {item} <span className="text-arc-teal">◆</span>
           </span>
         ))}
       </motion.div>

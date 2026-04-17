@@ -1,210 +1,188 @@
 import { Link } from 'react-router-dom';
-import { Rocket, TrendingUp, Clock, BarChart3 } from 'lucide-react';
+import { Rocket, BarChart3, Flame } from 'lucide-react';
 import { motion } from 'motion/react';
-import { formatCurrency, cn } from '../lib/utils';
-
-interface Token {
-  address: string;
-  name: string;
-  symbol: string;
-  image: string;
-  marketCap: number;
-  price: number;
-  change24h: number;
-  creator: string;
-  graduated?: boolean;
-}
-
-import StatusBadge from '../components/StatusBadge';
-
-const SAMPLE_TOKENS: Token[] = [
-  {
-    address: '0x1...',
-    name: 'Arc Pepe',
-    symbol: 'APEPE',
-    image: 'https://picsum.photos/seed/pepe/400/400',
-    marketCap: 45000,
-    price: 0.000045,
-    change24h: 12.5,
-    creator: '0xabc...123',
-  },
-  {
-    address: '0x2...',
-    name: 'Circle Doge',
-    symbol: 'CDOGE',
-    image: 'https://picsum.photos/seed/doge/400/400',
-    marketCap: 89000,
-    price: 0.00089,
-    change24h: -5.2,
-    creator: '0xdef...456',
-  },
-  {
-    address: '0x3...',
-    name: 'USDC Rocket',
-    symbol: 'ROCKET',
-    image: 'https://picsum.photos/seed/rocket/400/400',
-    marketCap: 12000,
-    price: 0.00012,
-    change24h: 120.4,
-    creator: '0x789...012',
-  },
-];
-
+import { formatCompact, formatPrice } from '../lib/utils';
 import Marquee from '../components/Marquee';
+import { useTokenList, useTokenSummaries } from '../lib/hooks';
+import { isContractsDeployed, GRADUATION_THRESHOLD } from '../lib/contracts';
+import { resolveImageURI } from '../lib/ipfs';
+import type { Address } from 'viem';
+import { formatUnits } from 'viem';
 
-const TRENDING_PHRASES = [
-  "ARC PEPE UP 120%", 
-  "CIRCLE DOGE GRADUATING SOON", 
-  "USDC GAS IS THE FUTURE", 
-  "NEW COIN LAUNCHED: ROCKET", 
-  "TOTAL VOLUME REACHED $1.2M",
-  "FAUCET ACTIVE AT CIRCLE.COM"
+const TICKER = [
+  'ARCFORGE · USDC-NATIVE LAUNCHPAD',
+  'VIRTUAL-RESERVE BONDING CURVES',
+  'GRADUATION AT $10,000 RAISED',
+  'GAS PAID IN USDC',
+  '1% FEE PER TRADE',
 ];
 
 export default function Home() {
+  const { data: tokenList, isLoading: listLoading } = useTokenList(0n, 48n);
+  const addrs = (tokenList as readonly Address[] | undefined) ?? [];
+  const { summaries, isLoading: summariesLoading } = useTokenSummaries(addrs);
+  const isLoading = listLoading || summariesLoading;
+
+  const totalReserve = summaries.reduce(
+    (sum, s) => sum + Number(formatUnits(s.realReserve, 18)),
+    0
+  );
+  const graduated = summaries.filter((s) => s.graduated).length;
+
   return (
-    <div className="space-y-12">
-      <Marquee items={TRENDING_PHRASES} className="-mx-4 md:-mx-8 border-y border-arc-border mb-8 shadow-2xl skew-y-1" />
-      
-      {/* Hero */}
-      <section className="relative overflow-hidden rounded-3xl bg-arc-card border border-arc-border p-8 md:p-16">
-        <div className="relative z-10 max-w-2xl">
-          <motion.h1 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="text-5xl md:text-7xl font-bold tracking-tight leading-none mb-6"
+    <div className="space-y-6">
+      <Marquee items={TICKER} className="-mx-4 border-y border-arc-border" />
+
+      {/* Dawn hero — matches arc.network */}
+      <section className="relative overflow-hidden rounded-2xl border border-arc-border arc-dawn p-6 md:p-10">
+        <span className="inline-block text-[10px] font-mono text-arc-accent tracking-widest uppercase mb-3 arc-tag">
+          ARC L1 · MEME LAUNCHPAD
+        </span>
+        <h1 className="text-3xl md:text-5xl font-bold tracking-tight leading-[1.05] max-w-2xl">
+          FORGE THE NEXT <br className="hidden md:block" />
+          <span className="text-arc-peach italic">MEME</span> ON ARC
+        </h1>
+        <p className="text-sm text-arc-text/80 mt-3 max-w-lg leading-relaxed">
+          Stablecoin-native token launches. One transaction, zero ERC20 approvals, gas paid in USDC.
+        </p>
+        <div className="flex gap-2 mt-5">
+          <Link
+            to="/launch"
+            className="flex items-center gap-1.5 px-4 py-2 bg-arc-primary text-arc-bg text-xs font-bold rounded-lg hover:bg-arc-primary-hi arc-glow transition-all"
           >
-            THE NEW ERA <br />
-            OF <span className="text-arc-accent italic font-serif">MEMES</span>
-          </motion.h1>
-          <motion.p 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="text-lg text-arc-muted mb-8 leading-relaxed"
+            <Rocket className="w-3.5 h-3.5" /> START BUILDING
+          </Link>
+          <a
+            href="https://faucet.circle.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-4 py-2 bg-white/5 border border-arc-border-hi text-arc-text text-xs font-bold rounded-lg hover:bg-white/10 transition-all"
           >
-            Launch on Arc Testnet for near-zero fees, paid in USDC. 
-            Instant bonding curves, instant liquidity, instant vibes.
-          </motion.p>
-          <motion.div 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.2 }}
-            className="flex flex-wrap gap-4"
-          >
-            <Link to="/launch" className="px-8 py-4 bg-arc-accent text-arc-bg font-bold rounded-xl hover:brightness-110 transition-all flex items-center gap-2">
-              <Rocket className="w-5 h-5" />
-              LAUNCH A COIN
-            </Link>
-            <a href="https://faucet.circle.com" target="_blank" rel="noopener noreferrer" className="px-8 py-4 bg-white/5 border border-arc-border text-white font-bold rounded-xl hover:bg-white/10 transition-all">
-              GET TESTNET USDC
-            </a>
-          </motion.div>
+            GET TESTNET USDC
+          </a>
         </div>
-        
-        {/* Abstract shapes for background */}
-        <div className="absolute top-0 right-0 -mr-20 -mt-20 w-96 h-96 bg-arc-accent/10 blur-[100px] rounded-full" />
-        <div className="absolute bottom-0 right-0 mr-40 mb-10 w-64 h-64 bg-arc-success/5 blur-[80px] rounded-full" />
+        {/* Decorative arch */}
+        <svg className="hidden md:block absolute -right-10 -bottom-10 w-96 h-96 opacity-20" viewBox="0 0 200 200" fill="none">
+          <path d="M20 180 Q100 20 180 180" stroke="#5DCFC9" strokeWidth="1" />
+          <path d="M40 180 Q100 50 160 180" stroke="#C7CFE6" strokeWidth="1" />
+          <path d="M60 180 Q100 80 140 180" stroke="#F4C79B" strokeWidth="1" />
+        </svg>
       </section>
 
-      {/* Stats/Market Overview */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-arc-card border border-arc-border p-6 rounded-2xl flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-arc-accent/10 flex items-center justify-center text-arc-accent">
-            <TrendingUp className="w-6 h-6" />
-          </div>
-          <div>
-            <p className="text-sm font-mono text-arc-muted uppercase tracking-wider">Total Volume</p>
-            <p className="text-2xl font-bold font-mono">$1.2M USDC</p>
-          </div>
-        </div>
-        <div className="bg-arc-card border border-arc-border p-6 rounded-2xl flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-arc-success/10 flex items-center justify-center text-arc-success">
-            <Rocket className="w-6 h-6" />
-          </div>
-          <div>
-            <p className="text-sm font-mono text-arc-muted uppercase tracking-wider">Launched Today</p>
-            <p className="text-2xl font-bold font-mono">42 COINS</p>
-          </div>
-        </div>
-        <div className="bg-arc-card border border-arc-border p-6 rounded-2xl flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center text-white">
-            <Clock className="w-6 h-6" />
-          </div>
-          <div>
-            <p className="text-sm font-mono text-arc-muted uppercase tracking-wider">Avg. Launch Cost</p>
-            <p className="text-2xl font-bold font-mono">&lt; $0.01 USDC</p>
-          </div>
+      {/* Stat strip */}
+      <div className="grid grid-cols-3 gap-2">
+        <Stat label="TOKENS" value={formatCompact(summaries.length)} />
+        <Stat label="RESERVE" value={`$${formatCompact(totalReserve)}`} tint="accent" />
+        <Stat label="GRADUATED" value={formatCompact(graduated)} tint="teal" />
+      </div>
+
+      {/* Feed header */}
+      <div className="flex items-center justify-between pt-2">
+        <h2 className="text-sm font-bold flex items-center gap-1.5 tracking-wide">
+          <BarChart3 className="w-4 h-4 text-arc-accent" />
+          <span className="arc-tag text-arc-text">LAUNCHES</span>
+          <span className="text-[10px] font-mono text-arc-muted">({summaries.length})</span>
+        </h2>
+        <div className="flex items-center gap-1 text-[10px] font-mono text-arc-muted">
+          <Flame className="w-3 h-3 text-arc-accent" /> NEWEST FIRST
         </div>
       </div>
 
-      {/* Token List */}
-      <section className="space-y-6">
-        <div className="flex items-center justify-between">
-          <h2 className="text-2xl font-bold flex items-center gap-2">
-            <BarChart3 className="w-6 h-6 text-arc-accent" />
-            TRENDING LAUNCHES
-          </h2>
-          <div className="flex gap-2 p-1 bg-arc-card border border-arc-border rounded-lg">
-            <button className="px-4 py-1.5 text-xs font-bold rounded-md bg-arc-accent text-arc-bg">NEWEST</button>
-            <button className="px-4 py-1.5 text-xs font-bold rounded-md hover:bg-white/5">MCAP</button>
-          </div>
+      {!isContractsDeployed() && (
+        <Banner>
+          Contracts not deployed. Run <code className="bg-black/40 px-1.5 py-0.5 rounded text-arc-accent">npm run deploy:arc</code>.
+        </Banner>
+      )}
+      {isLoading && isContractsDeployed() && (
+        <p className="text-[11px] font-mono text-arc-muted">Loading launches…</p>
+      )}
+      {!isLoading && isContractsDeployed() && summaries.length === 0 && (
+        <div className="p-10 border border-dashed border-arc-border rounded-2xl text-center text-arc-muted">
+          <p className="text-xs mb-1">No tokens yet.</p>
+          <Link to="/launch" className="text-arc-accent text-xs font-bold hover:underline">Be the first →</Link>
         </div>
+      )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {SAMPLE_TOKENS.map((token, i) => (
+      {/* Dense card grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+        {summaries.map((token, i) => {
+          const progress = Math.min(100,
+            (Number(formatUnits(token.realReserve, 18)) /
+              Number(formatUnits(GRADUATION_THRESHOLD, 18))) * 100
+          );
+          return (
             <motion.div
               key={token.address}
-              initial={{ opacity: 0, y: 20 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.1 }}
-              whileHover={{ y: -4 }}
-              className="group"
+              transition={{ delay: Math.min(i, 10) * 0.02 }}
+              whileHover={{ y: -2 }}
             >
               <Link to={`/token/${token.address}`}>
-                <article className="bg-arc-card border border-arc-border rounded-2xl overflow-hidden hover:border-arc-accent/50 transition-all">
-                  <div className="relative aspect-square overflow-hidden">
-                    <img 
-                      src={token.image} 
-                      alt={token.name} 
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      referrerPolicy="no-referrer"
-                    />
-                    <div className="absolute top-4 right-4 capitalize">
-                      <StatusBadge status={i === 0 ? 'trending' : token.graduated ? 'graduated' : 'live'} />
-                    </div>
+                <article className="bg-arc-card border border-arc-border rounded-xl overflow-hidden hover:border-arc-primary/60 transition-all">
+                  <div className="relative aspect-square bg-arc-bg">
+                    {token.imageURI && (
+                      <img
+                        src={resolveImageURI(token.imageURI)}
+                        alt={token.name}
+                        className="w-full h-full object-cover"
+                        onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                        referrerPolicy="no-referrer"
+                      />
+                    )}
+                    {token.graduated && (
+                      <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 bg-arc-teal text-arc-bg text-[9px] font-mono font-bold rounded">
+                        GRAD
+                      </div>
+                    )}
                   </div>
-                  <div className="p-5 space-y-4">
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <h3 className="font-bold text-lg leading-tight">{token.name}</h3>
-                        <p className="text-xs font-mono text-arc-muted uppercase tracking-widest">{token.symbol}</p>
-                      </div>
-                      <div className={cn(
-                        "text-sm font-mono font-bold",
-                        token.change24h > 0 ? "text-arc-success" : "text-arc-danger"
-                      )}>
-                        {token.change24h > 0 ? '+' : ''}{token.change24h}%
-                      </div>
+                  <div className="p-2.5 space-y-2">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="font-bold text-xs truncate">{token.name}</h3>
+                      <span className="text-[9px] font-mono text-arc-accent shrink-0">${token.symbol}</span>
                     </div>
-                    
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-1">
-                        <p className="text-[10px] font-mono text-arc-muted uppercase">Market Cap</p>
-                        <p className="font-bold font-mono">{formatCurrency(token.marketCap)}</p>
+                    <div className="flex justify-between items-baseline">
+                      <span className="text-[9px] font-mono text-arc-muted uppercase">MC</span>
+                      <span className="text-[11px] font-mono font-bold">${formatCompact(token.marketCapUSDC)}</span>
+                    </div>
+                    <div className="flex justify-between items-baseline">
+                      <span className="text-[9px] font-mono text-arc-muted uppercase">Price</span>
+                      <span className="text-[11px] font-mono font-bold text-arc-accent">{formatPrice(token.priceUSDC)}</span>
+                    </div>
+                    <div>
+                      <div className="h-1 bg-arc-bg rounded-full overflow-hidden">
+                        <div className="h-full bg-arc-teal" style={{ width: `${progress}%` }} />
                       </div>
-                      <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-1">
-                        <p className="text-[10px] font-mono text-arc-muted uppercase">Price</p>
-                        <p className="font-bold font-mono text-arc-accent">${token.price.toFixed(6)}</p>
+                      <div className="flex justify-between text-[9px] font-mono text-arc-muted mt-1">
+                        <span>{progress.toFixed(0)}%</span>
+                        <span>→ GRAD</span>
                       </div>
                     </div>
                   </div>
                 </article>
               </Link>
             </motion.div>
-          ))}
-        </div>
-      </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function Stat({ label, value, tint }: { label: string; value: string; tint?: 'accent' | 'teal' }) {
+  const valueCls = tint === 'accent' ? 'text-arc-accent' : tint === 'teal' ? 'text-arc-teal' : 'text-arc-text';
+  return (
+    <div className="bg-arc-card border border-arc-border rounded-lg px-3 py-2">
+      <p className="text-[9px] font-mono text-arc-muted uppercase tracking-widest">{label}</p>
+      <p className={`text-lg font-bold font-mono ${valueCls}`}>{value}</p>
+    </div>
+  );
+}
+
+function Banner({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="p-3 bg-arc-danger/10 border border-arc-danger/30 rounded-lg text-xs text-arc-danger font-mono">
+      {children}
     </div>
   );
 }

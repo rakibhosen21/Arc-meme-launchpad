@@ -1,210 +1,223 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Rocket, Upload, Info, CheckCircle2, Loader2 } from 'lucide-react';
+import { Rocket, CheckCircle2, Loader2, AlertTriangle, ArrowLeft } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { cn } from '../lib/utils';
-import { LAUNCH_FEE, INITIAL_SUPPLY } from '../constants';
+import {
+  useAccount,
+  useWriteContract,
+  useWaitForTransactionReceipt,
+} from 'wagmi';
+import { parseUnits, formatUnits, decodeEventLog, type Address } from 'viem';
+import { CONTRACTS, factoryAbi, LAUNCH_FEE, isContractsDeployed } from '../lib/contracts';
+import { useNativeBalance } from '../lib/hooks';
+import ImageUploader from '../components/ImageUploader';
+
+type Phase = 'form' | 'launching' | 'done';
 
 export default function Launch() {
   const navigate = useNavigate();
-  const [step, setStep] = useState(1);
-  const [formData, setFormData] = useState({
+  const { address, isConnected } = useAccount();
+  const { data: balance } = useNativeBalance(address);
+  const [phase, setPhase] = useState<Phase>('form');
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState({
     name: '',
     ticker: '',
     description: '',
     image: '',
     initialBuy: '0',
   });
-  const [isDeploying, setIsDeploying] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setStep(2);
+  const initialBuyWei = (() => {
+    try { return parseUnits(form.initialBuy || '0', 18); } catch { return 0n; }
+  })();
+  const totalValue = LAUNCH_FEE + initialBuyWei;
+
+  const { writeContractAsync } = useWriteContract();
+  const [txHash, setTxHash] = useState<`0x${string}` | undefined>();
+  const { data: receipt } = useWaitForTransactionReceipt({ hash: txHash });
+
+  useEffect(() => {
+    if (!receipt) return;
+    for (const log of receipt.logs) {
+      try {
+        const parsed = decodeEventLog({ abi: factoryAbi, data: log.data, topics: log.topics });
+        if (parsed.eventName === 'CoinLaunched') {
+          const tokenAddr = (parsed.args as any).token as Address;
+          setPhase('done');
+          setTimeout(() => navigate(`/token/${tokenAddr}`), 900);
+          return;
+        }
+      } catch { /* not ours */ }
+    }
+  }, [receipt, navigate]);
+
+  const handleLaunch = async () => {
+    if (!isContractsDeployed()) { setError('Contracts not deployed.'); return; }
+    if (!address) { setError('Connect a wallet first.'); return; }
+    setError(null);
+    try {
+      setPhase('launching');
+      const hash = await writeContractAsync({
+        address: CONTRACTS.factory,
+        abi: factoryAbi,
+        functionName: 'launchCoin',
+        args: [form.name, form.ticker, form.image, form.description],
+        value: totalValue,
+      } as any);
+      setTxHash(hash);
+    } catch (e: any) {
+      setError(e?.shortMessage ?? e?.message ?? 'Transaction failed');
+      setPhase('form');
+    }
   };
 
-  const handleLaunch = () => {
-    setIsDeploying(true);
-    // Simulate deployment
-    setTimeout(() => {
-      setIsDeploying(false);
-      navigate('/'); // Go back to home for now or to the new token page
-    }, 3000);
-  };
+  const formValid = form.name.trim().length > 0 && form.ticker.trim().length > 0;
+  const balanceWei = balance?.value ?? 0n;
+  const insufficient = isConnected && balanceWei < totalValue;
+  const isBusy = phase === 'launching' || phase === 'done';
 
   return (
-    <div className="max-w-2xl mx-auto py-8">
+    <div className="max-w-xl mx-auto py-4">
+      <button
+        onClick={() => navigate('/')}
+        className="flex items-center gap-1.5 text-arc-muted hover:text-white transition-colors text-xs font-mono mb-4"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" /> BACK
+      </button>
+
       <AnimatePresence mode="wait">
-        {step === 1 ? (
-          <motion.div
-            key="step1"
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 20 }}
-            className="space-y-8"
+        <motion.div
+          key="form"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-4"
+        >
+          <header className="space-y-1">
+            <p className="inline-block text-[10px] font-mono text-arc-accent tracking-widest uppercase arc-tag">
+              DEPLOY · ARC TESTNET
+            </p>
+            <h1 className="text-2xl font-bold tracking-tight">
+              FORGE A <span className="text-arc-peach italic">TOKEN</span>
+            </h1>
+          </header>
+
+          <form
+            onSubmit={(e) => { e.preventDefault(); handleLaunch(); }}
+            className="bg-arc-card border border-arc-border rounded-2xl p-5 space-y-4"
           >
-            <div className="text-center space-y-2">
-              <h1 className="text-4xl font-bold tracking-tight">LAUNCH YOUR <span className="text-arc-accent italic font-serif">LEGACY</span></h1>
-              <p className="text-arc-muted">Fill in the details to deploy your token on Arc Testnet.</p>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-6 bg-arc-card border border-arc-border p-8 rounded-3xl">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label className="text-xs font-mono text-arc-muted uppercase tracking-widest pl-1">Token Name</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="e.g. Arc Pepe"
-                    className="w-full bg-arc-bg border border-arc-border rounded-xl px-4 py-3 focus:outline-none focus:border-arc-accent transition-colors"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="text-xs font-mono text-arc-muted uppercase tracking-widest pl-1">Ticker</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="e.g. APEPE"
-                    className="w-full bg-arc-bg border border-arc-border rounded-xl px-4 py-3 focus:outline-none focus:border-arc-accent transition-colors uppercase"
-                    value={formData.ticker}
-                    onChange={(e) => setFormData({ ...formData, ticker: e.target.value.toUpperCase() })}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-mono text-arc-muted uppercase tracking-widest pl-1">Description</label>
-                <textarea
-                  rows={4}
-                  placeholder="What is your token about?"
-                  className="w-full bg-arc-bg border border-arc-border rounded-xl px-4 py-3 focus:outline-none focus:border-arc-accent transition-colors resize-none"
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Name">
+                <input
+                  required
+                  type="text"
+                  placeholder="Arc Pepe"
+                  className="w-full bg-arc-bg border border-arc-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-arc-accent"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
                 />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-mono text-arc-muted uppercase tracking-widest pl-1">Image URL</label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder="https://..."
-                    className="w-full bg-arc-bg border border-arc-border rounded-xl px-4 py-3 pl-11 focus:outline-none focus:border-arc-accent transition-colors"
-                    value={formData.image}
-                    onChange={(e) => setFormData({ ...formData, image: e.target.value })}
-                  />
-                  <Upload className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-arc-muted" />
-                </div>
-                <p className="text-[10px] text-arc-muted pl-1">Use a high-quality SVG or PNG for best results.</p>
-              </div>
-
-              <div className="pt-4">
-                <div className="flex items-center gap-2 p-4 bg-arc-accent/5 border border-arc-accent/20 rounded-2xl mb-6">
-                  <Info className="w-5 h-5 text-arc-accent shrink-0" />
-                  <p className="text-sm text-arc-muted leading-tight">
-                    By launching, you'll create a bonding curve with <span className="text-arc-accent font-mono">{INITIAL_SUPPLY}</span> supply. 
-                    A flat fee of <span className="text-arc-accent font-mono">{LAUNCH_FEE} USDC</span> applies.
-                  </p>
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-4 bg-arc-accent text-arc-bg font-bold rounded-xl hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
-                >
-                  <Rocket className="w-5 h-5" />
-                  CONTINUE TO PREVIEW
-                </button>
-              </div>
-            </form>
-          </motion.div>
-        ) : (
-          <motion.div
-            key="step2"
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -20 }}
-            className="space-y-8"
-          >
-            <div className="text-center space-y-2">
-              <h1 className="text-4xl font-bold tracking-tight">CONFIRM <span className="text-arc-accent italic font-serif">DETAILS</span></h1>
-              <p className="text-arc-muted">Review your token metadata and approve the launch fee.</p>
+              </Field>
+              <Field label="Ticker">
+                <input
+                  required
+                  type="text"
+                  placeholder="APEPE"
+                  maxLength={10}
+                  className="w-full bg-arc-bg border border-arc-border rounded-lg px-3 py-2 text-sm uppercase focus:outline-none focus:border-arc-accent"
+                  value={form.ticker}
+                  onChange={(e) => setForm({ ...form, ticker: e.target.value.toUpperCase() })}
+                />
+              </Field>
             </div>
 
-            <div className="bg-arc-card border border-arc-border rounded-3xl overflow-hidden">
-               <div className="p-8 space-y-8">
-                  <div className="flex items-center gap-6">
-                    <div className="w-24 h-24 rounded-2xl bg-arc-bg border border-arc-border overflow-hidden shrink-0">
-                      {formData.image ? (
-                        <img src={formData.image} alt="Token" className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-arc-muted">
-                          <Upload className="w-8 h-8 opacity-20" />
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <h2 className="text-2xl font-bold">{formData.name || 'Untitled Token'}</h2>
-                      <p className="text-lg font-mono text-arc-accent tracking-widest">{formData.ticker || '$TKR'}</p>
-                    </div>
-                  </div>
+            <Field label="Description">
+              <textarea
+                rows={2}
+                placeholder="What is this coin about?"
+                className="w-full bg-arc-bg border border-arc-border rounded-lg px-3 py-2 text-sm resize-none focus:outline-none focus:border-arc-accent"
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+              />
+            </Field>
 
-                  <div className="space-y-4">
-                    <div className="flex justify-between items-center py-3 border-b border-arc-border">
-                      <span className="text-sm text-arc-muted font-mono uppercase">Supply</span>
-                      <span className="font-bold font-mono">{INITIAL_SUPPLY}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-3 border-b border-arc-border">
-                      <span className="text-sm text-arc-muted font-mono uppercase">Launch Fee</span>
-                      <span className="font-bold font-mono text-arc-accent">{LAUNCH_FEE} USDC</span>
-                    </div>
-                    <div className="flex justify-between items-center py-3 border-b border-arc-border">
-                      <span className="text-sm text-arc-muted font-mono uppercase">Network</span>
-                      <span className="flex items-center gap-2 font-bold font-mono">
-                        <div className="w-2 h-2 rounded-full bg-arc-success" />
-                        ARC TESTNET
-                      </span>
-                    </div>
-                  </div>
+            <ImageUploader value={form.image} onChange={(uri) => setForm({ ...form, image: uri })} />
 
-                  <div className="p-4 bg-white/5 rounded-2xl space-y-2">
-                    <p className="text-[10px] font-mono text-arc-muted uppercase">Description Preview</p>
-                    <p className="text-sm text-arc-muted italic leading-relaxed">
-                      {formData.description || 'No description provided.'}
-                    </p>
-                  </div>
-               </div>
+            <Field label="Initial Buy (USDC, optional)">
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="0"
+                className="w-full bg-arc-bg border border-arc-border rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-arc-accent"
+                value={form.initialBuy}
+                onChange={(e) => setForm({ ...form, initialBuy: e.target.value })}
+              />
+            </Field>
 
-               <div className="p-8 bg-black/40 border-t border-arc-border flex gap-4">
-                  <button
-                    onClick={() => setStep(1)}
-                    disabled={isDeploying}
-                    className="flex-1 py-4 bg-white/5 text-white font-bold rounded-xl hover:bg-white/10 transition-all border border-white/10 disabled:opacity-50"
-                  >
-                    BACK
-                  </button>
-                  <button
-                    onClick={handleLaunch}
-                    disabled={isDeploying}
-                    className="flex-[2] py-4 bg-arc-accent text-arc-bg font-bold rounded-xl hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-                  >
-                    {isDeploying ? (
-                      <>
-                        <Loader2 className="w-5 h-5 animate-spin" />
-                        LAUNCHING...
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="w-5 h-5" />
-                        CONFIRM & LAUNCH
-                      </>
-                    )}
-                  </button>
-               </div>
+            <div className="bg-arc-bg/60 border border-arc-border rounded-lg p-3 space-y-1.5 text-[11px] font-mono">
+              <Row label="Supply" value="1,000,000,000" />
+              <Row label="Launch fee" value={`${formatUnits(LAUNCH_FEE, 18)} USDC`} accent />
+              <Row label="Initial buy" value={`${form.initialBuy || 0} USDC`} accent />
+              <div className="border-t border-arc-border pt-1.5 flex justify-between">
+                <span className="text-arc-muted">Total</span>
+                <span className="font-bold">{formatUnits(totalValue, 18)} USDC</span>
+              </div>
+              <Row
+                label="Your balance"
+                value={balance ? `${Number(formatUnits(balanceWei, 18)).toFixed(4)} ${balance.symbol}` : '—'}
+              />
             </div>
-          </motion.div>
-        )}
+
+            {!isConnected && <Alert>Connect your wallet to continue.</Alert>}
+            {insufficient && (
+              <Alert kind="error">
+                Need {formatUnits(totalValue, 18)} USDC, have {formatUnits(balanceWei, 18)}.
+              </Alert>
+            )}
+            {error && <Alert kind="error">{error}</Alert>}
+
+            <button
+              type="submit"
+              disabled={isBusy || !isConnected || insufficient || !formValid}
+              className="w-full py-2.5 bg-arc-primary text-arc-bg text-sm font-bold rounded-lg hover:bg-arc-primary-hi active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {phase === 'launching' && <><Loader2 className="w-4 h-4 animate-spin" /> LAUNCHING…</>}
+              {phase === 'done' && <><CheckCircle2 className="w-4 h-4" /> DEPLOYED!</>}
+              {phase === 'form' && <><Rocket className="w-4 h-4" /> LAUNCH COIN</>}
+            </button>
+          </form>
+        </motion.div>
       </AnimatePresence>
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <label className="text-[10px] font-mono text-arc-muted uppercase tracking-widest">{label}</label>
+      {children}
+    </div>
+  );
+}
+
+function Row({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
+  return (
+    <div className="flex justify-between">
+      <span className="text-arc-muted">{label}</span>
+      <span className={accent ? 'text-arc-accent font-bold' : 'font-bold'}>{value}</span>
+    </div>
+  );
+}
+
+function Alert({ children, kind = 'warn' }: { children: React.ReactNode; kind?: 'warn' | 'error' }) {
+  const cls = kind === 'error'
+    ? 'bg-arc-danger/10 border-arc-danger/30 text-arc-danger'
+    : 'bg-arc-accent/10 border-arc-accent/30 text-arc-accent';
+  return (
+    <div className={`flex items-start gap-1.5 p-2.5 rounded-lg border text-[11px] font-mono ${cls}`}>
+      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+      <span>{children}</span>
     </div>
   );
 }

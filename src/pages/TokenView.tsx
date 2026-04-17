@@ -1,283 +1,481 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Share2, ExternalLink, TrendingUp, Info, History } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Info, AlertTriangle, Loader2, Copy, Check, CandlestickChart, LineChart as LineIcon } from 'lucide-react';
 import { motion } from 'motion/react';
-import { cn, formatAddress, formatCurrency } from '../lib/utils';
-
 import { LineChart, Line, ResponsiveContainer, YAxis, XAxis, Tooltip } from 'recharts';
+import CandleChart, { type Candle } from '../components/CandleChart';
+import type { UTCTimestamp } from 'lightweight-charts';
+import {
+  useAccount,
+  usePublicClient,
+  useWriteContract,
+  useBlockNumber,
+} from 'wagmi';
+import { formatUnits, parseUnits, type Address } from 'viem';
+import {
+  CONTRACTS,
+  curveAbi,
+  memeTokenAbi,
+  GRADUATION_THRESHOLD,
+  isContractsDeployed,
+} from '../lib/contracts';
+import {
+  useTokenSummary,
+  useNativeBalance,
+  useTokenBalance,
+  useQuoteBuy,
+  useQuoteSell,
+  useTokenAllowance,
+} from '../lib/hooks';
+import { cn, formatAddress, formatPrice, formatCompact } from '../lib/utils';
+import { resolveImageURI } from '../lib/ipfs';
 
-const CHART_DATA = Array.from({ length: 20 }, (_, i) => ({
-  time: i,
-  price: 0.000045 + Math.random() * 0.00002 * (i > 10 ? 1 : -0.5)
-}));
+type Side = 'buy' | 'sell';
+
+const QUICK_BUY = ['0.1', '1', '5', '10'];
+const QUICK_SELL = ['25', '50', '75', '100']; // percentages
 
 export default function TokenView() {
-  const { address } = useParams();
-  const [tradeType, setTradeType] = useState<'buy' | 'sell'>('buy');
-  const [amount, setAmount] = useState('');
+  const { address: tokenParam } = useParams();
+  const token = tokenParam as Address | undefined;
+  const { address: user } = useAccount();
+  const publicClient = usePublicClient();
+  const { data: blockNumber } = useBlockNumber({ watch: true });
 
-  // Sample data
-  const token = {
-    address: address || '0x...',
-    name: 'Arc Pepe',
-    symbol: 'APEPE',
-    image: 'https://picsum.photos/seed/pepe/800/800',
-    description: 'The most legendary frog finally arrives on Arc Testnet. No gas worries, just vibrations.',
-    marketCap: 45000,
-    price: 0.000045,
-    creator: '0xabc...123',
-    reserve: 12000,
-    graduated: false,
-    holders: 128,
+  const [side, setSide] = useState<Side>('buy');
+  const [amount, setAmount] = useState('');
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const { summary, refetch: refetchSummary } = useTokenSummary(token);
+  const { data: balance, refetch: refetchNative } = useNativeBalance(user);
+  const { data: tokenBalRaw, refetch: refetchToken } = useTokenBalance(token, user);
+  const { data: tokenAllowanceRaw } = useTokenAllowance(token, user, CONTRACTS.curve);
+  const tokenBal = tokenBalRaw as bigint | undefined;
+  const tokenAllowance = tokenAllowanceRaw as bigint | undefined;
+
+  useEffect(() => {
+    if (blockNumber === undefined) return;
+    refetchSummary();
+    refetchNative();
+    refetchToken();
+  }, [blockNumber]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const amountWei = (() => {
+    try { return parseUnits(amount || '0', 18); } catch { return 0n; }
+  })();
+
+  const { data: quoteBuy } = useQuoteBuy(side === 'buy' ? token : undefined, amountWei);
+  const { data: quoteSell } = useQuoteSell(side === 'sell' ? token : undefined, amountWei);
+
+  const receive = side === 'buy'
+    ? (quoteBuy ? (quoteBuy as any)[0] as bigint : 0n)
+    : (quoteSell ? (quoteSell as any)[0] as bigint : 0n);
+
+  const { writeContractAsync } = useWriteContract();
+
+  const progress = summary
+    ? Math.min(100, (Number(formatUnits(summary.realReserve, 18)) /
+        Number(formatUnits(GRADUATION_THRESHOLD, 18))) * 100)
+    : 0;
+
+  // Fetch all Buy/Sell events with block timestamps for line + candle charts.
+  type Tick = { ts: number; price: number };
+  const [ticks, setTicks] = useState<Tick[]>([]);
+  useEffect(() => {
+    if (!publicClient || !token || !isContractsDeployed()) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const latest = await publicClient.getBlockNumber();
+        const fromBlock = latest > 50_000n ? latest - 50_000n : 0n;
+        const [buys, sells] = await Promise.all([
+          publicClient.getContractEvents({
+            address: CONTRACTS.curve, abi: curveAbi, eventName: 'Buy',
+            args: { token }, fromBlock, toBlock: 'latest',
+          }),
+          publicClient.getContractEvents({
+            address: CONTRACTS.curve, abi: curveAbi, eventName: 'Sell',
+            args: { token }, fromBlock, toBlock: 'latest',
+          }),
+        ]);
+        if (cancelled) return;
+        const events = [...buys, ...sells].sort((a: any, b: any) => {
+          if (a.blockNumber !== b.blockNumber) return Number(a.blockNumber - b.blockNumber);
+          return (a.logIndex ?? 0) - (b.logIndex ?? 0);
+        });
+        // Batch-fetch block timestamps for unique blocks.
+        const uniqueBlocks = Array.from(new Set(events.map((e: any) => e.blockNumber as bigint)));
+        const blockMap = new Map<bigint, number>();
+        await Promise.all(uniqueBlocks.map(async (bn) => {
+          const b = await publicClient.getBlock({ blockNumber: bn });
+          blockMap.set(bn, Number(b.timestamp));
+        }));
+        if (cancelled) return;
+        const out: Tick[] = events.map((e: any) => ({
+          ts: blockMap.get(e.blockNumber as bigint) ?? 0,
+          price: Number(formatUnits(e.args.newPrice ?? 0n, 18)),
+        }));
+        setTicks(out);
+      } catch { /* ignore */ }
+    })();
+    return () => { cancelled = true; };
+  }, [publicClient, token, blockNumber]);
+
+  const [chartMode, setChartMode] = useState<'line' | 'candle'>('candle');
+  const [bucketSec, setBucketSec] = useState(60); // 1m default
+
+  // Line data: raw ticks indexed by timestamp.
+  const lineData = useMemo(() => ticks.map((t) => ({ t: t.ts, price: t.price })), [ticks]);
+
+  // OHLC candles bucketed by bucketSec.
+  const candleData = useMemo<Candle[]>(() => {
+    if (!ticks.length) return [];
+    const byBucket = new Map<number, Tick[]>();
+    for (const t of ticks) {
+      const key = Math.floor(t.ts / bucketSec) * bucketSec;
+      const arr = byBucket.get(key) ?? [];
+      arr.push(t);
+      byBucket.set(key, arr);
+    }
+    const keys = [...byBucket.keys()].sort((a, b) => a - b);
+    const out: Candle[] = [];
+    let lastClose: number | undefined;
+    for (const k of keys) {
+      const bucket = byBucket.get(k)!;
+      const open = lastClose ?? bucket[0].price;
+      const close = bucket[bucket.length - 1].price;
+      let high = Math.max(open, close);
+      let low = Math.min(open, close);
+      for (const tick of bucket) {
+        if (tick.price > high) high = tick.price;
+        if (tick.price < low) low = tick.price;
+      }
+      out.push({ time: k as UTCTimestamp, open, high, low, close });
+      lastClose = close;
+    }
+    return out;
+  }, [ticks, bucketSec]);
+
+  const handleTrade = async () => {
+    setError(null);
+    if (!user || !publicClient || !token || !summary) return;
+    if (amountWei === 0n) return;
+
+    try {
+      setIsBusy(true);
+      if (side === 'buy') {
+        // Native USDC: just send value — no approval needed.
+        const h = await writeContractAsync({
+          address: CONTRACTS.curve,
+          abi: curveAbi,
+          functionName: 'buy',
+          args: [token, 0n],
+          value: amountWei,
+        } as any);
+        await publicClient.waitForTransactionReceipt({ hash: h });
+      } else {
+        if ((tokenAllowance ?? 0n) < amountWei) {
+          const h = await writeContractAsync({
+            address: token,
+            abi: memeTokenAbi,
+            functionName: 'approve',
+            args: [CONTRACTS.curve, amountWei],
+          } as any);
+          await publicClient.waitForTransactionReceipt({ hash: h });
+        }
+        const h = await writeContractAsync({
+          address: CONTRACTS.curve,
+          abi: curveAbi,
+          functionName: 'sell',
+          args: [token, amountWei, 0n],
+        } as any);
+        await publicClient.waitForTransactionReceipt({ hash: h });
+      }
+      setAmount('');
+      refetchSummary(); refetchNative(); refetchToken();
+    } catch (e: any) {
+      setError(e?.shortMessage ?? e?.message ?? 'Transaction failed');
+    } finally {
+      setIsBusy(false);
+    }
   };
 
+  const handleQuickAmount = (chip: string) => {
+    if (side === 'buy') {
+      setAmount(chip);
+    } else if (tokenBal) {
+      const pct = BigInt(chip);
+      const tokensIn = (tokenBal * pct) / 100n;
+      setAmount(formatUnits(tokensIn, 18));
+    }
+  };
+
+  const copyAddr = async () => {
+    if (!token) return;
+    await navigator.clipboard.writeText(token);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  if (!token) return <div className="text-xs font-mono text-arc-muted">Invalid token.</div>;
+
+  if (!summary) {
+    return (
+      <div className="py-8 text-center text-[11px] font-mono text-arc-muted">
+        {isContractsDeployed() ? 'Loading token…' : 'Contracts not deployed.'}
+      </div>
+    );
+  }
+
+  const balLabel = side === 'buy'
+    ? `${balance ? Number(formatUnits(balance.value, 18)).toFixed(4) : '—'} USDC`
+    : `${tokenBal !== undefined ? formatCompact(Number(formatUnits(tokenBal, 18))) : '—'} ${summary.symbol}`;
+
   return (
-    <div className="space-y-8">
-      {/* breadcrumb & actions */}
+    <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <Link to="/" className="flex items-center gap-2 text-arc-muted hover:text-white transition-colors">
-          <ArrowLeft className="w-4 h-4" />
-          Back to feed
+        <Link to="/" className="flex items-center gap-1.5 text-arc-muted hover:text-white text-xs font-mono">
+          <ArrowLeft className="w-3.5 h-3.5" /> BACK
         </Link>
-        <div className="flex gap-2">
-          <button className="p-2 bg-arc-card border border-arc-border rounded-lg hover:bg-white/5 transition-all">
-            <Share2 className="w-4 h-4" />
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={copyAddr}
+            className="flex items-center gap-1 px-2 py-1 bg-arc-card border border-arc-border rounded text-[10px] font-mono text-arc-muted hover:text-white"
+          >
+            {copied ? <Check className="w-3 h-3 text-arc-success" /> : <Copy className="w-3 h-3" />}
+            {formatAddress(token)}
           </button>
-          <a href={`https://testnet.arcscan.app/address/${address}`} target="_blank" rel="noopener noreferrer" className="p-2 bg-arc-card border border-arc-border rounded-lg hover:bg-white/5 transition-all">
-            <ExternalLink className="w-4 h-4" />
+          <a
+            href={`https://testnet.arcscan.app/address/${token}`}
+            target="_blank" rel="noopener noreferrer"
+            className="p-1.5 bg-arc-card border border-arc-border rounded hover:bg-white/5"
+          >
+            <ExternalLink className="w-3 h-3" />
           </a>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Main Content (Chart & Info) */}
-        <div className="lg:col-span-2 space-y-8">
-          <div className="bg-arc-card border border-arc-border rounded-3xl overflow-hidden p-8 flex flex-col md:flex-row gap-8">
-            <div className="w-32 h-32 md:w-48 md:h-48 rounded-2xl bg-arc-bg border border-arc-border overflow-hidden shrink-0">
-              <img src={token.image} alt={token.name} className="w-full h-full object-cover" />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 space-y-4">
+          {/* Header card */}
+          <div className="bg-arc-card border border-arc-border rounded-2xl p-4 flex gap-4">
+            <div className="w-20 h-20 md:w-28 md:h-28 rounded-xl bg-arc-bg border border-arc-border overflow-hidden shrink-0">
+              {summary.imageURI && <img src={resolveImageURI(summary.imageURI)} alt={summary.name} className="w-full h-full object-cover" />}
             </div>
-            <div className="space-y-4 flex-1">
+            <div className="flex-1 min-w-0 space-y-2">
               <div>
-                <h1 className="text-4xl font-bold">{token.name}</h1>
-                <p className="text-xl font-mono text-arc-accent uppercase tracking-widest">{token.symbol}</p>
+                <h1 className="text-xl md:text-2xl font-bold truncate">{summary.name}</h1>
+                <p className="text-xs font-mono text-arc-accent tracking-widest">${summary.symbol}</p>
               </div>
-              <p className="text-arc-muted leading-relaxed">
-                {token.description}
-              </p>
-              <div className="flex flex-wrap gap-4 pt-2">
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-mono text-arc-muted uppercase">Market Cap</span>
-                  <span className="font-bold text-lg font-mono">{formatCurrency(token.marketCap)}</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-mono text-arc-muted uppercase">Price</span>
-                  <span className="font-bold text-lg font-mono text-arc-accent">${token.price.toFixed(6)}</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-mono text-arc-muted uppercase">Current Reserve</span>
-                  <span className="font-bold text-lg font-mono">{formatCurrency(token.reserve)} USDC</span>
-                </div>
+              <p className="text-xs text-arc-muted line-clamp-2">{summary.description || 'No description.'}</p>
+              <div className="grid grid-cols-4 gap-2">
+                <StatMini label="Price" value={formatPrice(summary.priceUSDC)} accent />
+                <StatMini label="MCap" value={`$${formatCompact(summary.marketCapUSDC)}`} />
+                <StatMini label="Reserve" value={`$${formatCompact(Number(formatUnits(summary.realReserve, 18)))}`} />
+                <StatMini label="Creator" value={formatAddress(summary.creator)} />
               </div>
             </div>
           </div>
 
-          {/* Price Tracking Area */}
-          <div className="bg-arc-card border border-arc-border rounded-3xl p-8 aspect-video flex flex-col space-y-4">
-            <div className="flex items-center justify-between">
-               <h3 className="text-sm font-mono text-arc-muted uppercase tracking-widest">Price History (USDC)</h3>
-               <div className="flex gap-1">
-                  {['1H', '4H', '1D', '1W'].map(t => (
-                    <button key={t} className={cn(
-                      "px-2 py-1 text-[10px] font-bold rounded",
-                      t === '1H' ? "bg-arc-accent text-arc-bg" : "hover:bg-white/5"
-                    )}>{t}</button>
-                  ))}
-               </div>
-            </div>
-            <div className="flex-1 min-h-0 w-full overflow-hidden">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={CHART_DATA}>
-                  <defs>
-                    <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="var(--color-arc-accent)" stopOpacity={0.3}/>
-                      <stop offset="95%" stopColor="var(--color-arc-accent)" stopOpacity={0}/>
-                    </linearGradient>
-                  </defs>
-                  <XAxis dataKey="time" hide />
-                  <YAxis domain={['auto', 'auto']} hide />
-                  <Tooltip 
-                    contentStyle={{ backgroundColor: '#151619', borderColor: '#2D2E33', color: '#fff' }}
-                    itemStyle={{ color: '#F27D26' }}
-                    labelStyle={{ display: 'none' }}
-                  />
-                  <Line 
-                    type="monotone" 
-                    dataKey="price" 
-                    stroke="var(--color-arc-accent)" 
-                    strokeWidth={3} 
-                    dot={false}
-                    animationDuration={2000}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-            
-            <div className="w-full h-px bg-gradient-to-r from-transparent via-arc-border to-transparent my-2" />
-            <div className="grid grid-cols-4 gap-8 w-full text-center">
-               <div>
-                  <p className="text-[10px] font-mono text-arc-muted uppercase">1H</p>
-                  <p className="font-bold text-arc-success font-mono">+4.2%</p>
-               </div>
-               <div>
-                  <p className="text-[10px] font-mono text-arc-muted uppercase">24H</p>
-                  <p className="font-bold text-arc-success font-mono">+12.5%</p>
-               </div>
-               <div>
-                  <p className="text-[10px] font-mono text-arc-muted uppercase">Vol (24h)</p>
-                  <p className="font-bold font-mono">$8,240</p>
-               </div>
-               <div>
-                  <p className="text-[10px] font-mono text-arc-muted uppercase">Holders</p>
-                  <p className="font-bold font-mono">{token.holders}</p>
-               </div>
-            </div>
-          </div>
-
-          {/* History */}
-          <section className="space-y-4">
-             <h3 className="text-xl font-bold flex items-center gap-2">
-                <History className="w-5 h-5 text-arc-accent" />
-                RECENT ACTIVITY
-             </h3>
-             <div className="bg-arc-card border border-arc-border rounded-2xl overflow-hidden">
-                <table className="w-full text-left border-collapse">
-                  <thead className="bg-white/5 text-[10px] font-mono text-arc-muted uppercase border-b border-arc-border">
-                    <tr>
-                      <th className="p-4">Type</th>
-                      <th className="p-4">Amount</th>
-                      <th className="p-4">USDC</th>
-                      <th className="p-4">Buyer/Seller</th>
-                      <th className="p-4">Time</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-arc-border">
-                    {[1, 2, 3, 4].map((i) => (
-                      <tr key={i} className="hover:bg-white/5 transition-colors cursor-pointer text-sm">
-                        <td className="p-4">
-                          <span className={cn(
-                            "px-2 py-0.5 rounded text-[10px] font-bold uppercase",
-                            i % 2 === 0 ? "bg-arc-success/10 text-arc-success" : "bg-arc-danger/10 text-arc-danger"
-                          )}>
-                            {i % 2 === 0 ? 'BUY' : 'SELL'}
-                          </span>
-                        </td>
-                        <td className="p-4 font-mono">1,200.00 {token.symbol}</td>
-                        <td className="p-4 font-mono font-bold">$0.54</td>
-                        <td className="p-4 font-mono text-arc-muted">{formatAddress('0x' + i.toString().repeat(40))}</td>
-                        <td className="p-4 text-arc-muted">2m ago</td>
-                      </tr>
+          {/* Chart */}
+          <div className="bg-arc-card border border-arc-border rounded-2xl p-4 h-72 flex flex-col">
+            <div className="flex items-center justify-between mb-2 gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-[10px] font-mono text-arc-muted uppercase tracking-widest">Price</h3>
+                <span className="text-[10px] font-mono text-arc-muted">· {ticks.length} trades</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {/* Timeframe (candle only) */}
+                {chartMode === 'candle' && (
+                  <div className="flex gap-0.5 p-0.5 bg-arc-bg border border-arc-border rounded">
+                    {[
+                      { label: '1m', v: 60 },
+                      { label: '5m', v: 300 },
+                      { label: '15m', v: 900 },
+                      { label: '1h', v: 3600 },
+                      { label: '1d', v: 86400 },
+                    ].map((tf) => (
+                      <button
+                        key={tf.v}
+                        onClick={() => setBucketSec(tf.v)}
+                        className={cn(
+                          'px-1.5 py-0.5 text-[9px] font-mono font-bold rounded',
+                          bucketSec === tf.v ? 'bg-arc-accent text-arc-bg' : 'text-arc-muted hover:text-white'
+                        )}
+                      >{tf.label}</button>
                     ))}
-                  </tbody>
-                </table>
-             </div>
-          </section>
+                  </div>
+                )}
+                {/* Line / Candle toggle */}
+                <div className="flex gap-0.5 p-0.5 bg-arc-bg border border-arc-border rounded">
+                  <button
+                    onClick={() => setChartMode('line')}
+                    title="Line"
+                    className={cn(
+                      'p-1 rounded',
+                      chartMode === 'line' ? 'bg-arc-accent text-arc-bg' : 'text-arc-muted hover:text-white'
+                    )}
+                  ><LineIcon className="w-3 h-3" /></button>
+                  <button
+                    onClick={() => setChartMode('candle')}
+                    title="Candles"
+                    className={cn(
+                      'p-1 rounded',
+                      chartMode === 'candle' ? 'bg-arc-accent text-arc-bg' : 'text-arc-muted hover:text-white'
+                    )}
+                  ><CandlestickChart className="w-3 h-3" /></button>
+                </div>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0">
+              {ticks.length < 2 ? (
+                <div className="h-full flex items-center justify-center text-[11px] font-mono text-arc-muted">
+                  {ticks.length === 0 ? 'No trades yet. Be the first to buy.' : 'Waiting for more trades…'}
+                </div>
+              ) : chartMode === 'candle' ? (
+                <CandleChart data={candleData} />
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={lineData}>
+                    <XAxis dataKey="t" hide />
+                    <YAxis domain={['auto', 'auto']} hide />
+                    <Tooltip
+                      contentStyle={{ backgroundColor: '#0A0A0B', borderColor: '#2D2E33', color: '#fff', fontSize: 11 }}
+                      itemStyle={{ color: '#F27D26' }}
+                      labelStyle={{ display: 'none' }}
+                      formatter={(v: any) => [formatPrice(Number(v)), 'Price']}
+                    />
+                    <Line type="monotone" dataKey="price" stroke="#F27D26" strokeWidth={2} dot={false} />
+                  </LineChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+
+          {/* Graduation bar */}
+          <div className="bg-arc-card border border-arc-border rounded-2xl p-4">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-[10px] font-mono uppercase tracking-widest">Graduation Progress</h3>
+              <span className="text-[10px] font-mono text-arc-accent">{progress.toFixed(1)}% → $10k</span>
+            </div>
+            <div className="h-2 bg-arc-bg rounded-full overflow-hidden">
+              <motion.div
+                initial={{ width: 0 }}
+                animate={{ width: `${progress}%` }}
+                className="h-full bg-gradient-to-r from-arc-teal to-arc-peach"
+              />
+            </div>
+            <p className="text-[10px] text-arc-muted font-mono mt-2">
+              Curve locks and migrates to a real AMM when {formatUnits(GRADUATION_THRESHOLD, 18)} USDC is raised.
+            </p>
+          </div>
         </div>
 
-        {/* Sidebar (Swap Widget) */}
-        <div className="space-y-6">
-          <div className="bg-arc-card border border-arc-border rounded-3xl p-6 sticky top-24">
-            <div className="flex gap-2 p-1 bg-arc-bg border border-arc-border rounded-xl mb-6">
-              <button 
-                onClick={() => setTradeType('buy')}
+        {/* Trade widget */}
+        <div>
+          <div className="bg-arc-card border border-arc-border rounded-2xl p-4 sticky top-16 space-y-3">
+            <div className="flex gap-1 p-0.5 bg-arc-bg border border-arc-border rounded-lg">
+              <button
+                onClick={() => { setSide('buy'); setAmount(''); }}
                 className={cn(
-                  "flex-1 py-2 font-bold rounded-lg transition-all",
-                  tradeType === 'buy' ? "bg-arc-accent text-arc-bg shadow-lg" : "text-arc-muted hover:text-white"
+                  'flex-1 py-1.5 text-xs font-bold rounded-md transition-all',
+                  side === 'buy' ? 'bg-arc-teal text-arc-bg' : 'text-arc-muted hover:text-arc-text'
                 )}
-              >
-                BUY
-              </button>
-              <button 
-                onClick={() => setTradeType('sell')}
+              >BUY</button>
+              <button
+                onClick={() => { setSide('sell'); setAmount(''); }}
                 className={cn(
-                  "flex-1 py-2 font-bold rounded-lg transition-all",
-                  tradeType === 'sell' ? "bg-arc-accent text-arc-bg shadow-lg" : "text-arc-muted hover:text-white"
+                  'flex-1 py-1.5 text-xs font-bold rounded-md transition-all',
+                  side === 'sell' ? 'bg-arc-danger text-arc-bg' : 'text-arc-muted hover:text-arc-text'
                 )}
-              >
-                SELL
-              </button>
+              >SELL</button>
             </div>
 
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <div className="flex justify-between pl-1">
-                  <label className="text-[10px] font-mono text-arc-muted uppercase tracking-widest leading-none">
-                    {tradeType === 'buy' ? 'Pay with USDC' : `Sell ${token.symbol}`}
-                  </label>
-                  <span className="text-[10px] font-mono text-arc-muted uppercase leading-none">Balance: 0.00</span>
-                </div>
-                <div className="relative group">
-                  <input
-                    type="number"
-                    placeholder="0.00"
-                    className="w-full bg-arc-bg border border-arc-border rounded-xl px-4 py-4 text-xl font-bold font-mono focus:outline-none focus:border-arc-accent transition-colors"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                  />
-                  <div className="absolute right-4 top-1/2 -translate-y-1/2 text-sm font-bold text-arc-muted group-focus-within:text-arc-accent">
-                    {tradeType === 'buy' ? 'USDC' : token.symbol}
-                  </div>
-                </div>
+            <div className="space-y-1.5">
+              <div className="flex justify-between items-baseline">
+                <label className="text-[10px] font-mono text-arc-muted uppercase">
+                  {side === 'buy' ? 'Pay' : 'Sell'}
+                </label>
+                <span className="text-[10px] font-mono text-arc-muted">Bal: {balLabel}</span>
               </div>
-
-              <div className="p-4 bg-white/5 rounded-2xl border border-white/10 space-y-2">
-                <div className="flex justify-between text-xs">
-                  <span className="text-arc-muted">You receive</span>
-                  <span className="font-bold font-mono">
-                    {tradeType === 'buy' ? '0.00 ' + token.symbol : '$0.00 USDC'}
-                  </span>
-                </div>
-                <div className="flex justify-between text-xs">
-                  <span className="text-arc-muted">Price impact</span>
-                  <span className="text-arc-success">0.02%</span>
-                </div>
-                <div className="flex justify-between text-xs">
-                  <span className="text-arc-muted">Slippage</span>
-                  <span className="font-mono">1.0%</span>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-2 p-3 bg-arc-accent/5 rounded-xl border border-arc-accent/10">
-                <Info className="w-4 h-4 text-arc-accent shrink-0 mt-0.5" />
-                <p className="text-[10px] text-arc-muted leading-tight">
-                  Gas paid in USDC on Arc. Estimated cost: <span className="text-arc-accent">&lt; $0.0001</span>. Settlement is instant.
-                </p>
-              </div>
-
-              <button className={cn(
-                "w-full py-4 font-bold rounded-xl transition-all flex items-center justify-center gap-2",
-                tradeType === 'buy' ? "bg-arc-accent text-arc-bg hover:brightness-110 shadow-xl shadow-arc-accent/10" : "bg-white text-black hover:bg-white/90"
-              )}>
-                {tradeType === 'buy' ? 'EXECUTE BUY' : 'EXECUTE SELL'}
-              </button>
-            </div>
-          </div>
-
-          {/* Graduation Progress */}
-          <div className="bg-arc-card border border-arc-border rounded-3xl p-6">
-             <div className="flex items-center justify-between mb-4">
-               <h3 className="font-bold text-sm tracking-tight uppercase">Graduation Progress</h3>
-               <span className="text-xs font-mono text-arc-accent">12.5%</span>
-             </div>
-             <div className="h-2 bg-arc-bg border border-arc-border rounded-full overflow-hidden mb-4">
-                <motion.div 
-                  initial={{ width: 0 }}
-                  animate={{ width: '12.5%' }}
-                  className="h-full bg-arc-accent shadow-[0_0_10px_rgba(242,125,38,0.5)]"
+              <div className="relative">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.001"
+                  placeholder="0.00"
+                  className="w-full bg-arc-bg border border-arc-border rounded-lg px-3 py-2.5 text-lg font-bold font-mono focus:outline-none focus:border-arc-accent"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
                 />
-             </div>
-             <p className="text-[10px] text-arc-muted uppercase tracking-tighter leading-tight">
-                When market cap reaches <span className="text-white">$10,000 USDC</span>, all liquidity migrates to an AMM and the curve graduates.
-             </p>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-mono text-arc-muted">
+                  {side === 'buy' ? 'USDC' : summary.symbol}
+                </span>
+              </div>
+
+              {/* Quick chips */}
+              <div className="flex gap-1">
+                {(side === 'buy' ? QUICK_BUY : QUICK_SELL).map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => handleQuickAmount(chip)}
+                    className="flex-1 py-1 text-[10px] font-mono font-bold bg-arc-bg border border-arc-border rounded text-arc-muted hover:text-arc-accent hover:border-arc-accent transition-all"
+                  >
+                    {side === 'buy' ? `$${chip}` : `${chip}%`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-arc-bg/60 border border-arc-border rounded-lg p-2.5 space-y-1 text-[11px] font-mono">
+              <div className="flex justify-between">
+                <span className="text-arc-muted">Receive</span>
+                <span className="font-bold">
+                  {receive > 0n
+                    ? `${Number(formatUnits(receive, 18)).toFixed(side === 'buy' ? 2 : 4)} ${side === 'buy' ? summary.symbol : 'USDC'}`
+                    : '—'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-arc-muted">Fee</span>
+                <span>1%</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-arc-muted">Gas</span>
+                <span className="text-arc-accent">USDC-paid</span>
+              </div>
+            </div>
+
+            {summary.graduated && (
+              <Alert kind="error">
+                Token graduated. Curve trading locked.
+              </Alert>
+            )}
+            {error && <Alert kind="error">{error}</Alert>}
+
+            <button
+              onClick={handleTrade}
+              disabled={isBusy || !user || summary.graduated || amountWei === 0n}
+              className={cn(
+                'w-full py-2.5 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed',
+                side === 'buy'
+                  ? 'bg-arc-teal text-arc-bg hover:brightness-110'
+                  : 'bg-arc-danger text-arc-bg hover:brightness-110'
+              )}
+            >
+              {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {side === 'buy' ? 'BUY' : 'SELL'} {summary.symbol}
+            </button>
+
+            {side === 'buy' && (
+              <div className="flex items-start gap-1.5 text-[10px] font-mono text-arc-muted">
+                <Info className="w-3 h-3 shrink-0 mt-0.5 text-arc-accent" />
+                <span>Native USDC — no approval. One transaction.</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -285,24 +483,23 @@ export default function TokenView() {
   );
 }
 
-function BarChart3Icon(props: any) {
+function StatMini({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
   return (
-    <svg
-      {...props}
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M3 3v18h18" />
-      <path d="M18 17V9" />
-      <path d="M13 17V5" />
-      <path d="M8 17v-3" />
-    </svg>
+    <div className="bg-arc-bg/60 border border-arc-border rounded px-2 py-1.5 min-w-0">
+      <p className="text-[9px] font-mono text-arc-muted uppercase truncate">{label}</p>
+      <p className={cn('text-[11px] font-mono font-bold truncate', accent && 'text-arc-accent')}>{value}</p>
+    </div>
+  );
+}
+
+function Alert({ children, kind = 'warn' }: { children: React.ReactNode; kind?: 'warn' | 'error' }) {
+  const cls = kind === 'error'
+    ? 'bg-arc-danger/10 border-arc-danger/30 text-arc-danger'
+    : 'bg-arc-accent/10 border-arc-accent/30 text-arc-accent';
+  return (
+    <div className={`flex items-start gap-1.5 p-2 rounded-lg border text-[11px] font-mono ${cls}`}>
+      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+      <span>{children}</span>
+    </div>
   );
 }

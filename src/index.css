@@ -1,26 +1,69 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
+/*
+ * Arcforge theme — mirrors the official Arc (arc.network) palette:
+ *   - deep navy backgrounds with a dawn gradient (navy → teal → peach)
+ *   - lavender/periwinkle as the primary action colour
+ *   - amber/yellow for small labels, wrapped in {CURLY BRACES}
+ *   - arc-orange kept but demoted to a warm secondary accent
+ */
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  
-  --color-arc-bg: #0C0C0D;
-  --color-arc-card: #151619;
-  --color-arc-border: #2D2E33;
-  --color-arc-accent: #F27D26;
-  --color-arc-muted: #8E9299;
-  --color-arc-success: #00FF00;
-  --color-arc-danger: #FF4444;
+
+  /* Surfaces (deep navy) */
+  --color-arc-bg: #071120;
+  --color-arc-card: #0C1C33;
+  --color-arc-card-hi: #112444;
+  --color-arc-border: #1C3153;
+  --color-arc-border-hi: #2A4772;
+
+  /* Brand */
+  --color-arc-primary: #C7CFE6;     /* lavender button fill */
+  --color-arc-primary-hi: #E0E6F7;  /* lavender hover */
+  --color-arc-accent: #F3B847;      /* amber — small labels, highlights */
+  --color-arc-orange: #F27D26;      /* legacy arc-orange — warm secondary */
+  --color-arc-teal: #5DCFC9;        /* horizon teal, success accents */
+  --color-arc-peach: #F4C79B;       /* dawn glow */
+
+  /* Text */
+  --color-arc-text: #E7ECF5;
+  --color-arc-muted: #7A8DA5;
+
+  /* Status */
+  --color-arc-success: #5DCFC9;     /* teal for up-candles / positive */
+  --color-arc-danger: #E87B6C;      /* warm coral for down-candles / errors */
 }
 
 @layer base {
   body {
-    @apply bg-arc-bg text-white font-sans antialiased;
+    @apply bg-arc-bg text-arc-text font-sans antialiased text-sm;
   }
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  input[type="number"] { -moz-appearance: textfield; }
 }
 
+/* Arc signature dawn-gradient background — subtle, at the top of the page. */
 .arc-grid {
-  background-image: radial-gradient(var(--color-arc-border) 1px, transparent 1px);
-  background-size: 32px 32px;
+  background:
+    radial-gradient(ellipse 80% 50% at 50% 0%, rgba(93, 207, 201, 0.08), transparent 60%),
+    radial-gradient(ellipse 60% 40% at 50% 100%, rgba(244, 199, 155, 0.04), transparent 70%),
+    linear-gradient(180deg, #071120 0%, #0A1628 100%);
+  background-attachment: fixed;
 }
+
+/* Hero dawn gradient — the signature Arc horizon. */
+.arc-dawn {
+  background:
+    radial-gradient(ellipse 120% 80% at 50% 130%, rgba(244, 199, 155, 0.35), transparent 60%),
+    radial-gradient(ellipse 90% 60% at 50% 100%, rgba(93, 207, 201, 0.25), transparent 70%),
+    linear-gradient(180deg, #0C1C33 0%, #0F2847 40%, #1A4670 80%, #2E6995 100%);
+}
+
+.arc-glow { box-shadow: 0 0 32px rgba(199, 207, 230, 0.2); }
+
+/* Curly-brace wrapper — Arc's signature label style: {ARC L1 BLOCKCHAIN} */
+.arc-tag::before { content: '{ '; color: var(--color-arc-accent); }
+.arc-tag::after  { content: ' }'; color: var(--color-arc-accent); }

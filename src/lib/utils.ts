@@ -19,3 +19,17 @@ export function formatCurrency(value: number | string) {
     maximumFractionDigits: 6,
   }).format(amount);
 }
+
+export function formatCompact(value: number) {
+  return new Intl.NumberFormat('en-US', {
+    notation: 'compact',
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+export function formatPrice(price: number) {
+  if (price === 0) return '$0';
+  if (price < 0.000001) return `$${price.toExponential(2)}`;
+  if (price < 0.01) return `$${price.toFixed(8)}`;
+  return `$${price.toFixed(4)}`;
+}
