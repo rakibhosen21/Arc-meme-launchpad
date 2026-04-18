@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
-import { useAccount, useConnect, useDisconnect } from 'wagmi';
+import { useAccount, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
+import { useEffect } from 'react';
 import { Search, Wallet, LogOut, ExternalLink } from 'lucide-react';
 import { cn, formatAddress } from '../lib/utils';
 import { useNativeBalance } from '../lib/hooks';
