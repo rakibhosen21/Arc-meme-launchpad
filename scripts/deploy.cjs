@@ -18,7 +18,9 @@ async function main() {
   const curve = await BondingCurve.deploy(treasury);
   await curve.waitForDeployment();
   const curveAddress = await curve.getAddress();
-  console.log(`  BondingCurve: ${curveAddress}`);
+  const curveDeployTx = curve.deploymentTransaction();
+  const curveDeployBlock = curveDeployTx ? (await curveDeployTx.wait()).blockNumber : 0;
+  console.log(`  BondingCurve: ${curveAddress} (block ${curveDeployBlock})`);
 
   console.log("→ Deploying LaunchpadFactory...");
   const Factory = await ethers.getContractFactory("LaunchpadFactory");
@@ -37,6 +39,7 @@ async function main() {
     treasury,
     bondingCurve: curveAddress,
     launchpadFactory: factoryAddress,
+    bondingCurveDeployBlock: curveDeployBlock,
     deployedAt: new Date().toISOString(),
   };
 

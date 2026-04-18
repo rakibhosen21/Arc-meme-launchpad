@@ -6,5 +6,6 @@ export const DEPLOYMENTS = {
   "treasury": "0x46a0E2101646bCaF8E9466Bb0d2c15061C873A4d",
   "bondingCurve": "0xfFD97DBC442E9789fD81185FC68191E614e1D409",
   "launchpadFactory": "0x7D1F297fCAD20Cb0dA04Cb9b69B324990a020081",
-  "deployedAt": "2026-04-17T18:07:41.790Z"
+  "deployedAt": "2026-04-17T18:07:41.790Z",
+  "bondingCurveDeployBlock": 37658863
 } as const;

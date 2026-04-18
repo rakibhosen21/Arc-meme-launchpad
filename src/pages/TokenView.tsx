@@ -104,23 +104,28 @@ export default function TokenView() {
     let cancelled = false;
     scanningRef.current = true;
 
-    const CHUNK = 5_000n;
-    const MAX_LOOKBACK = 500_000n;
+    const CHUNK = 10_000n;
+    const PARALLEL = 6;
 
     (async () => {
       try {
         const toBlock = blockNumber;
+        const deployBlock = CONTRACTS.curveDeployBlock;
         const fromBlock = lastScannedRef.current !== null
           ? lastScannedRef.current + 1n
-          : (toBlock > MAX_LOOKBACK ? toBlock - MAX_LOOKBACK : 0n);
+          : (deployBlock > 0n ? deployBlock : 0n);
         if (fromBlock > toBlock) { scanningRef.current = false; return; }
 
         const tokenLower = token.toLowerCase();
-        const collected: any[] = [];
 
+        // Build all chunk ranges.
+        const ranges: Array<[bigint, bigint]> = [];
         for (let start = fromBlock; start <= toBlock; start += CHUNK) {
-          if (cancelled) return;
           const end = start + CHUNK - 1n > toBlock ? toBlock : start + CHUNK - 1n;
+          ranges.push([start, end]);
+        }
+
+        const processRange = async ([start, end]: [bigint, bigint]) => {
           const [buys, sells] = await Promise.all([
             publicClient.getContractEvents({
               address: CONTRACTS.curve, abi: curveAbi, eventName: 'Buy',
@@ -131,14 +136,13 @@ export default function TokenView() {
               fromBlock: start, toBlock: end,
             }),
           ]);
+          const matches: any[] = [];
           for (const e of [...buys, ...sells]) {
-            if ((e as any).args?.token?.toLowerCase() === tokenLower) collected.push(e);
+            if ((e as any).args?.token?.toLowerCase() === tokenLower) matches.push(e);
           }
-        }
-        if (cancelled) return;
+          if (matches.length === 0) return;
 
-        if (collected.length > 0) {
-          const uniqueBlocks = Array.from(new Set(collected.map((e) => e.blockNumber as bigint)));
+          const uniqueBlocks = Array.from(new Set(matches.map((e) => e.blockNumber as bigint)));
           const blockMap = new Map<bigint, number>();
           await Promise.all(uniqueBlocks.map(async (bn) => {
             const b = await publicClient.getBlock({ blockNumber: bn });
@@ -146,7 +150,7 @@ export default function TokenView() {
           }));
           if (cancelled) return;
 
-          const newTicks: Tick[] = collected.map((e) => ({
+          const newTicks: Tick[] = matches.map((e) => ({
             ts: blockMap.get(e.blockNumber as bigint) ?? 0,
             price: Number(formatUnits(e.args.newPrice ?? 0n, 18)),
             blockNumber: e.blockNumber as bigint,
@@ -160,7 +164,14 @@ export default function TokenView() {
             });
             return merged;
           });
+        };
+
+        // Run ranges in parallel waves.
+        for (let i = 0; i < ranges.length; i += PARALLEL) {
+          if (cancelled) return;
+          await Promise.all(ranges.slice(i, i + PARALLEL).map(processRange));
         }
+
         lastScannedRef.current = toBlock;
         setChartError(null);
       } catch (e: any) {
