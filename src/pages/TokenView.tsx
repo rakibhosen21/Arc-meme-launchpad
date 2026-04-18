@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, ExternalLink, Info, AlertTriangle, Loader2, Copy, Check, CandlestickChart, LineChart as LineIcon } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -80,45 +80,95 @@ export default function TokenView() {
         Number(formatUnits(GRADUATION_THRESHOLD, 18))) * 100)
     : 0;
 
-  // Fetch all Buy/Sell events with block timestamps for line + candle charts.
-  type Tick = { ts: number; price: number };
+  // Fetch Buy/Sell events for line + candle charts.
+  // Strategy: chunked scan (Arc RPC may cap log ranges), client-side filter by
+  // token, incremental (only delta since last scan).
+  type Tick = { ts: number; price: number; blockNumber: bigint; logIndex: number };
   const [ticks, setTicks] = useState<Tick[]>([]);
+  const [chartError, setChartError] = useState<string | null>(null);
+  const lastScannedRef = useRef<bigint | null>(null);
+  const scanningRef = useRef(false);
+
+  useEffect(() => {
+    setTicks([]);
+    setChartError(null);
+    lastScannedRef.current = null;
+  }, [token]);
+
   useEffect(() => {
     if (!publicClient || !token || !isContractsDeployed()) return;
+    if (blockNumber === undefined) return;
+    if (scanningRef.current) return;
+    if (lastScannedRef.current !== null && blockNumber - lastScannedRef.current < 2n) return;
+
     let cancelled = false;
+    scanningRef.current = true;
+
+    const CHUNK = 5_000n;
+    const MAX_LOOKBACK = 500_000n;
+
     (async () => {
       try {
-        const latest = await publicClient.getBlockNumber();
-        const fromBlock = latest > 50_000n ? latest - 50_000n : 0n;
-        const [buys, sells] = await Promise.all([
-          publicClient.getContractEvents({
-            address: CONTRACTS.curve, abi: curveAbi, eventName: 'Buy',
-            args: { token }, fromBlock, toBlock: 'latest',
-          }),
-          publicClient.getContractEvents({
-            address: CONTRACTS.curve, abi: curveAbi, eventName: 'Sell',
-            args: { token }, fromBlock, toBlock: 'latest',
-          }),
-        ]);
+        const toBlock = blockNumber;
+        const fromBlock = lastScannedRef.current !== null
+          ? lastScannedRef.current + 1n
+          : (toBlock > MAX_LOOKBACK ? toBlock - MAX_LOOKBACK : 0n);
+        if (fromBlock > toBlock) { scanningRef.current = false; return; }
+
+        const tokenLower = token.toLowerCase();
+        const collected: any[] = [];
+
+        for (let start = fromBlock; start <= toBlock; start += CHUNK) {
+          if (cancelled) return;
+          const end = start + CHUNK - 1n > toBlock ? toBlock : start + CHUNK - 1n;
+          const [buys, sells] = await Promise.all([
+            publicClient.getContractEvents({
+              address: CONTRACTS.curve, abi: curveAbi, eventName: 'Buy',
+              fromBlock: start, toBlock: end,
+            }),
+            publicClient.getContractEvents({
+              address: CONTRACTS.curve, abi: curveAbi, eventName: 'Sell',
+              fromBlock: start, toBlock: end,
+            }),
+          ]);
+          for (const e of [...buys, ...sells]) {
+            if ((e as any).args?.token?.toLowerCase() === tokenLower) collected.push(e);
+          }
+        }
         if (cancelled) return;
-        const events = [...buys, ...sells].sort((a: any, b: any) => {
-          if (a.blockNumber !== b.blockNumber) return Number(a.blockNumber - b.blockNumber);
-          return (a.logIndex ?? 0) - (b.logIndex ?? 0);
-        });
-        // Batch-fetch block timestamps for unique blocks.
-        const uniqueBlocks = Array.from(new Set(events.map((e: any) => e.blockNumber as bigint)));
-        const blockMap = new Map<bigint, number>();
-        await Promise.all(uniqueBlocks.map(async (bn) => {
-          const b = await publicClient.getBlock({ blockNumber: bn });
-          blockMap.set(bn, Number(b.timestamp));
-        }));
-        if (cancelled) return;
-        const out: Tick[] = events.map((e: any) => ({
-          ts: blockMap.get(e.blockNumber as bigint) ?? 0,
-          price: Number(formatUnits(e.args.newPrice ?? 0n, 18)),
-        }));
-        setTicks(out);
-      } catch { /* ignore */ }
+
+        if (collected.length > 0) {
+          const uniqueBlocks = Array.from(new Set(collected.map((e) => e.blockNumber as bigint)));
+          const blockMap = new Map<bigint, number>();
+          await Promise.all(uniqueBlocks.map(async (bn) => {
+            const b = await publicClient.getBlock({ blockNumber: bn });
+            blockMap.set(bn, Number(b.timestamp));
+          }));
+          if (cancelled) return;
+
+          const newTicks: Tick[] = collected.map((e) => ({
+            ts: blockMap.get(e.blockNumber as bigint) ?? 0,
+            price: Number(formatUnits(e.args.newPrice ?? 0n, 18)),
+            blockNumber: e.blockNumber as bigint,
+            logIndex: e.logIndex ?? 0,
+          }));
+          setTicks((prev) => {
+            const merged = [...prev, ...newTicks];
+            merged.sort((a, b) => {
+              if (a.blockNumber !== b.blockNumber) return Number(a.blockNumber - b.blockNumber);
+              return a.logIndex - b.logIndex;
+            });
+            return merged;
+          });
+        }
+        lastScannedRef.current = toBlock;
+        setChartError(null);
+      } catch (e: any) {
+        console.warn('[TokenView] event fetch failed', e);
+        setChartError(e?.shortMessage ?? e?.message ?? 'Failed to load trade history');
+      } finally {
+        scanningRef.current = false;
+      }
     })();
     return () => { cancelled = true; };
   }, [publicClient, token, blockNumber]);
@@ -331,8 +381,17 @@ export default function TokenView() {
             </div>
             <div className="flex-1 min-h-0">
               {ticks.length < 2 ? (
-                <div className="h-full flex items-center justify-center text-[11px] font-mono text-arc-muted">
-                  {ticks.length === 0 ? 'No trades yet. Be the first to buy.' : 'Waiting for more trades…'}
+                <div className="h-full flex flex-col items-center justify-center gap-1 text-[11px] font-mono text-arc-muted text-center px-4">
+                  {chartError ? (
+                    <>
+                      <span className="text-arc-danger">Chart unavailable</span>
+                      <span className="text-[10px] opacity-70">{chartError}</span>
+                    </>
+                  ) : ticks.length === 0 ? (
+                    'No trades yet. Be the first to buy.'
+                  ) : (
+                    'Waiting for more trades…'
+                  )}
                 </div>
               ) : chartMode === 'candle' ? (
                 <CandleChart data={candleData} />
