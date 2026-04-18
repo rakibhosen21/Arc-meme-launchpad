@@ -80,14 +80,6 @@ export default function TokenView() {
         Number(formatUnits(GRADUATION_THRESHOLD, 18))) * 100)
     : 0;
 
-  const priceChangePct = useMemo(() => {
-    if (!summary || ticks.length < 2) return null;
-    const first = ticks[0].price;
-    const last = summary.priceUSDC;
-    if (first <= 0) return null;
-    return ((last - first) / first) * 100;
-  }, [ticks, summary]);
-
   // Fetch Buy/Sell events for line + candle charts.
   // Strategy: chunked scan (Arc RPC may cap log ranges), client-side filter by
   // token, incremental (only delta since last scan).
@@ -191,6 +183,14 @@ export default function TokenView() {
     })();
     return () => { cancelled = true; };
   }, [publicClient, token, blockNumber]);
+
+  const priceChangePct = useMemo(() => {
+    if (!summary || ticks.length < 2) return null;
+    const first = ticks[0].price;
+    const last = summary.priceUSDC;
+    if (first <= 0) return null;
+    return ((last - first) / first) * 100;
+  }, [ticks, summary]);
 
   const [chartMode, setChartMode] = useState<'line' | 'candle'>('candle');
   const [bucketSec, setBucketSec] = useState(60); // 1m default
