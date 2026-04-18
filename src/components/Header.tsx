@@ -20,6 +20,13 @@ export default function Header() {
   const { address, isConnected } = useAccount();
   const { connect, connectors } = useConnect();
   const { disconnect } = useDisconnect();
+const { switchChain } = useSwitchChain();
+
+useEffect(() => {
+  if (isConnected) {
+    switchChain({ chainId: 5042002 });
+  }
+}, [isConnected]);
   const location = useLocation();
   const { data: balance } = useNativeBalance(address);
 
