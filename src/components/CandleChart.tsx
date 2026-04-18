@@ -27,20 +27,39 @@ export default function CandleChart({ data }: { data: Candle[] }) {
     const chart = createChart(containerRef.current, {
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: '#7A8DA5',
-        fontSize: 10,
-        fontFamily: 'JetBrains Mono, ui-monospace, monospace',
+        textColor: '#8A9BB5',
+        fontSize: 11,
+        fontFamily: 'JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace',
       },
       grid: {
-        vertLines: { color: '#1C3153' },
-        horzLines: { color: '#1C3153' },
+        vertLines: { color: 'rgba(28, 49, 83, 0.4)' },
+        horzLines: { color: 'rgba(28, 49, 83, 0.4)' },
       },
-      rightPriceScale: { borderColor: '#1C3153' },
-      timeScale: { borderColor: '#1C3153', timeVisible: true, secondsVisible: false },
+      rightPriceScale: {
+        borderColor: 'rgba(28, 49, 83, 0.6)',
+        scaleMargins: { top: 0.1, bottom: 0.1 },
+      },
+      timeScale: {
+        borderColor: 'rgba(28, 49, 83, 0.6)',
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 4,
+        barSpacing: 12,
+      },
       crosshair: {
         mode: 1,
-        vertLine: { color: '#F3B847', labelBackgroundColor: '#F3B847' },
-        horzLine: { color: '#F3B847', labelBackgroundColor: '#F3B847' },
+        vertLine: {
+          color: 'rgba(243, 184, 71, 0.6)',
+          labelBackgroundColor: '#F3B847',
+          width: 1,
+          style: 3,
+        },
+        horzLine: {
+          color: 'rgba(243, 184, 71, 0.6)',
+          labelBackgroundColor: '#F3B847',
+          width: 1,
+          style: 3,
+        },
       },
       autoSize: true,
     });

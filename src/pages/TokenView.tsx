@@ -382,16 +382,21 @@ export default function TokenView() {
           </div>
 
           {/* Chart */}
-          <div className="bg-arc-card border border-arc-border rounded-2xl p-4 h-72 flex flex-col">
-            <div className="flex items-center justify-between mb-2 gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="text-[10px] font-mono text-arc-muted uppercase tracking-widest">Price</h3>
-                <span className="text-[10px] font-mono text-arc-muted">· {ticks.length} trades</span>
+          <div className="bg-arc-card border border-arc-border rounded-2xl p-4 h-[34rem] flex flex-col">
+            <div className="flex items-center justify-between mb-3 gap-2">
+              <div className="flex items-center gap-3">
+                <div className="flex items-baseline gap-2">
+                  <h3 className="text-xs font-mono text-arc-text uppercase tracking-widest font-bold">{summary.symbol}</h3>
+                  <span className="text-[10px] font-mono text-arc-muted uppercase">/ USDC</span>
+                </div>
+                <span className="text-[10px] font-mono text-arc-muted px-2 py-0.5 bg-arc-bg/60 border border-arc-border rounded">
+                  {ticks.length} {ticks.length === 1 ? 'trade' : 'trades'}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 {/* Timeframe (candle only) */}
                 {chartMode === 'candle' && (
-                  <div className="flex gap-0.5 p-0.5 bg-arc-bg border border-arc-border rounded">
+                  <div className="flex gap-0.5 p-0.5 bg-arc-bg border border-arc-border rounded-md">
                     {[
                       { label: '1m', v: 60 },
                       { label: '5m', v: 300 },
@@ -403,31 +408,37 @@ export default function TokenView() {
                         key={tf.v}
                         onClick={() => setBucketSec(tf.v)}
                         className={cn(
-                          'px-1.5 py-0.5 text-[9px] font-mono font-bold rounded',
-                          bucketSec === tf.v ? 'bg-arc-accent text-arc-bg' : 'text-arc-muted hover:text-white'
+                          'px-2 py-1 text-[10px] font-mono font-bold rounded transition-colors',
+                          bucketSec === tf.v
+                            ? 'bg-arc-accent text-arc-bg'
+                            : 'text-arc-muted hover:text-white hover:bg-white/5'
                         )}
                       >{tf.label}</button>
                     ))}
                   </div>
                 )}
                 {/* Line / Candle toggle */}
-                <div className="flex gap-0.5 p-0.5 bg-arc-bg border border-arc-border rounded">
+                <div className="flex gap-0.5 p-0.5 bg-arc-bg border border-arc-border rounded-md">
                   <button
                     onClick={() => setChartMode('line')}
                     title="Line"
                     className={cn(
-                      'p-1 rounded',
-                      chartMode === 'line' ? 'bg-arc-accent text-arc-bg' : 'text-arc-muted hover:text-white'
+                      'p-1.5 rounded transition-colors',
+                      chartMode === 'line'
+                        ? 'bg-arc-accent text-arc-bg'
+                        : 'text-arc-muted hover:text-white hover:bg-white/5'
                     )}
-                  ><LineIcon className="w-3 h-3" /></button>
+                  ><LineIcon className="w-3.5 h-3.5" /></button>
                   <button
                     onClick={() => setChartMode('candle')}
                     title="Candles"
                     className={cn(
-                      'p-1 rounded',
-                      chartMode === 'candle' ? 'bg-arc-accent text-arc-bg' : 'text-arc-muted hover:text-white'
+                      'p-1.5 rounded transition-colors',
+                      chartMode === 'candle'
+                        ? 'bg-arc-accent text-arc-bg'
+                        : 'text-arc-muted hover:text-white hover:bg-white/5'
                     )}
-                  ><CandlestickChart className="w-3 h-3" /></button>
+                  ><CandlestickChart className="w-3.5 h-3.5" /></button>
                 </div>
               </div>
             </div>
